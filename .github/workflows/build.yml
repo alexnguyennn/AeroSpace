@@ -4,13 +4,18 @@ on:
   push:
     branches:
       - 'main'
-      - 'rr/**' # "rr" stands for "remote run" (fork: build artifacts from custom branches)
+      - 'rr/**' # "rr" stands for "remote run"
     tags:
-      - 'v*'
+      - 'v*' # fork: pushing v<upstream>-<sha>-alex builds and publishes the artifact
   pull_request:
     branches: [ "main" ]
   workflow_call: # Allows other workflows to reuse this workflow as a job (see queue.yml)
   workflow_dispatch: # Allows running this workflow manually from the Actions tab or via 'gh workflow run'
+
+env:
+  AEROSPACE_VERBOSE_BUILD: 1
+  # Consistent compilation everywhere -> faster compilation
+  SWIFTPM_WARNINGS_AS_ERRORS: 1
 
 jobs:
 
@@ -57,13 +62,71 @@ jobs:
       - run: brew install swiftly
       - run: swiftly init --skip-install --assume-yes --verbose && swiftly install
       - run: swiftly run swift --version
+      # fork: build-release.sh bakes the version into the zip name and the brew cask
+      - name: 'Determine build version'
+        id: version
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="0.0.0-SNAPSHOT"
+          fi
+          echo "BUILD_VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Building version: $VERSION"
       - name: './build-release.sh'
         run: |
           # "-" means "Sign to run locally". There is no aerospace-codesign-certificate on GH Actions
-          ./build-release.sh --codesign-identity -
+          ./build-release.sh --codesign-identity - --build-version "${{ steps.version.outputs.BUILD_VERSION }}"
           brew trust nikitabobko/tap
           ./install-from-sources.sh --dont-rebuild
       - run: cat ./.release/build-cli.log
         if: ${{ always() }}
       - run: cat ./.release/build-app.log
         if: ${{ always() }}
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: AeroSpace-${{ steps.version.outputs.BUILD_VERSION }}-${{ matrix.os }}
+          path: |
+            .release/AeroSpace-v*.zip
+            .release/aerospace.rb
+            .release/build-app.log
+            .release/build-cli.log
+          retention-days: 90
+
+  create-release:
+    # fork: turn a pushed v*-alex tag into a release the brew cask can download from.
+    # xcode-27 first: upstream adopted the macOS 27.3 AX API in fe2dc612 and added the
+    # xcode-27 runner to the matrix in the same breath, so that is the build to ship.
+    name: Create GitHub Release
+    needs: build-release
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Pick the artifact to publish
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/v}"
+          for os in xcode-27 macos-26 macos-15; do
+            dir="artifacts/AeroSpace-${VERSION}-${os}"
+            if [ -d "$dir" ] && compgen -G "$dir/AeroSpace-v*.zip" > /dev/null; then
+              echo "PUBLISH_DIR=$dir" >> "$GITHUB_ENV"
+              echo "Publishing from $os"
+              exit 0
+            fi
+          done
+          echo "::error::no AeroSpace zip found for $VERSION" && exit 1
+      - name: Create the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.PUBLISH_DIR }}/AeroSpace-v*.zip
+            ${{ env.PUBLISH_DIR }}/aerospace.rb
+          generate_release_notes: true
+          fail_on_unmatched_files: true
