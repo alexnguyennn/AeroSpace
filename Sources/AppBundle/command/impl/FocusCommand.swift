@@ -15,9 +15,15 @@ struct FocusCommand: Command {
             return .fail
         }
         // todo bug: floating windows break mru
-        let floatingWindows = args.floatingAsTiling ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace) : []
+        // fork: dfsRelative must append floating windows at the end (matching
+        // `list-windows --dfs-order`) instead of the position-based insertion below, which is
+        // unstable across calls and made focus cycling disagree with the bar.
+        let needsPositionalFloating = args.floatingAsTiling && !args.target.isDfsRelative
+        let floatingWindows = needsPositionalFloating
+            ? await makeFloatingWindowsSeenAsTiling(workspace: target.workspace)
+            : []
         defer {
-            if args.floatingAsTiling {
+            if needsPositionalFloating {
                 restoreFloatingWindows(floatingWindows: floatingWindows, workspace: target.workspace)
             }
         }
@@ -48,7 +54,10 @@ struct FocusCommand: Command {
                     return .fail(io.err("Can't find window with DFS index \(dfsIndex)"))
                 }
             case .dfsRelative(let nextPrev):
-                let windows = target.workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
+                var windows = target.workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive
+                if args.floatingAsTiling {
+                    windows.append(contentsOf: target.workspace.floatingWindows)
+                }
                 guard let currentIndex = windows.firstIndex(where: { $0 == target.windowOrNil }) else {
                     return .fail
                 }
@@ -182,7 +191,7 @@ struct FocusCommand: Command {
     return floatingWindows
 }
 
-@MainActor private func restoreFloatingWindows(floatingWindows: [FloatingWindowData], workspace: Workspace) {
+@MainActor func restoreFloatingWindows(floatingWindows: [FloatingWindowData], workspace: Workspace) {
     let mruBefore = workspace.mostRecentWindowRecursive
     defer {
         mruBefore?.markAsMostRecentChild()
@@ -192,7 +201,7 @@ struct FocusCommand: Command {
     }
 }
 
-private struct FloatingWindowData {
+struct FloatingWindowData {
     let window: Window
     let center: Point
 

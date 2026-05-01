@@ -31,7 +31,17 @@ struct ListWindowsCommand: Command {
                 if monitors.isEmpty { return .fail }
                 workspaces = workspaces.filter { monitors.contains($0.workspaceMonitorInfo.rect.topLeftCorner) }
             }
-            windows = workspaces.flatMap(\.allInhabitedLeafWindowsRecursive)
+            if args.dfsOrder {
+                // fork: tiling-tree order + floating windows appended last, matching what
+                // sketchybar renders. Upstream's default sorts by app name (removed in an
+                // earlier commit) and this branch bypasses the inhabited-DFS walk order too.
+                for workspace in workspaces {
+                    windows.append(contentsOf: workspace.rootTilingContainer.allInhabitedLeafWindowsRecursive)
+                    windows.append(contentsOf: workspace.floatingWindows)
+                }
+            } else {
+                windows = workspaces.flatMap(\.allInhabitedLeafWindowsRecursive)
+            }
             if let pid = args.filteringFlags.pidFilter {
                 windows = windows.filter { $0.app.pid == pid }
             }

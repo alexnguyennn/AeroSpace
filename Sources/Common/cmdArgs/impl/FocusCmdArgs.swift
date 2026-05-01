@@ -64,7 +64,8 @@ public enum FocusCmdTarget {
     case dfsIndex(UInt32)
     case dfsRelative(DfsNextPrev)
 
-    var isDfsRelative: Bool {
+    // fork: public so FocusCommand (AppBundle) can gate the dfs-order path
+    public var isDfsRelative: Bool {
         switch self {
             case .dfsRelative: true
             default: false
