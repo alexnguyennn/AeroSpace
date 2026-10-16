@@ -40,6 +40,35 @@ version is incompatible with the installed server, arrange a coordinated
 cutover.
 Never update every flake input for a two-input upgrade.
 
+## macOS permissions after a fork rebuild
+
+Fork releases are ad-hoc signed (`build-release.sh --codesign-identity -`), so
+every rebuild gets a new cdhash and TCC's Accessibility grant dies with the old
+signature. `brew upgrade --cask` prints
+`Warning: aerospace's signer changed so macOS may prompt at next launch` —
+treat that as a hard cutover step, not a footnote. Symptom: the new app process
+is alive, `aerospace --version` reports the new CLI and
+`AeroSpace.app server version: Unknown. The server is not responding`, the
+socket file in `/tmp` is stale, and `log show --predicate 'process == "tccd"'`
+shows `Failed to match existing code requirement for subject bobko.aerospace and
+service kTCCServiceAccessibility` with the old and new cdhashes. The app is
+parked in `waitForAccessibilityPermission_nonCancellable` (`Sources/AppBundle/
+util/accessibility.swift`) and never opens the socket, so a *quarantine* fix is
+the wrong diagnosis — check `xattr -lr` first, then the cdhash mismatch.
+
+The app runs `tccutil reset Accessibility bobko.aerospace` itself once per
+launch while untrusted, because macOS does not reset the stale entry. Recovery
+is manual and cannot be scripted: open
+`open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"`,
+re-enable or re-add `/Applications/AeroSpace.app`, and leave the process running
+— it polls once per second and starts the server immediately after the grant.
+Verify with `aerospace --version` before any config dry-run.
+
+Permanent fix, when the fork is next touched: sign with a stable self-signed
+code-signing identity instead of `-` so the designated requirement is
+identifier-based and survives rebuilds. Verify the designated requirement
+changes with `codesign -d -r- /Applications/AeroSpace.app` before and after.
+
 ## Gate and progression
 
 Write a brief *before* a rebase, release, or switch:
