@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'main'
+      - 'rr/**' # "rr" stands for "remote run" -- fork builds custom artefacts from these
     tags:
       - 'v*' # fork: pushing v<upstream>-<sha>-alex builds and publishes the artifact
   pull_request:
