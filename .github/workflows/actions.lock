@@ -5,6 +5,9 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/build.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/download-artifact@v4'
+        - 'actions/upload-artifact@v4'
+        - 'softprops/action-gh-release@v2'
     '.github/workflows/close-third-party-issues.yml': []
     '.github/workflows/label-incoming-prs.yml': []
     '.github/workflows/queue.yml':
@@ -15,3 +18,18 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
+    'actions/download-artifact@v4':
+        ref: 'v4'
+        commit: 'sha1-d3f86a106a0bac45b974a628896c90dbdf5c8093'
+        owner_id: 44036562
+        repo_id: 192626254
+    'actions/upload-artifact@v4':
+        ref: 'v4'
+        commit: 'sha1-ea165f8d65b6e75b540449e92b4886f43607fa02'
+        owner_id: 44036562
+        repo_id: 192625955
+    'softprops/action-gh-release@v2':
+        ref: 'v2'
+        commit: 'sha1-3bb12739c298aeb8a4eeaf626c5b8d85266b0e65'
+        owner_id: 2242
+        repo_id: 204253808
