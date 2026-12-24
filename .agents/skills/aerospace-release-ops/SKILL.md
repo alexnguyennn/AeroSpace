@@ -35,11 +35,12 @@ End-to-end release ops for `alexnguyennn/AeroSpace` fork.
 
 ## Execution
 
-**Auth gate** — Run `gh auth status` before any `gh` command. The active `GH_TOKEN` may belong to a
-**different** account than the fork owner (`alexnguyennn`), in which case reads of the public fork work
-but dispatch, release creation, and Actions settings all return 403. Pushes still work (SSH). Do not
-conclude from a 403 that CI is broken — see `references/ci-and-release.md`. Also always pass
-`-R alexnguyennn/AeroSpace`: `gh` prefers the `upstream` remote here and silently targets nikitabobko.
+**Auth gate** — Run `gh auth status` before any `gh` command. The ambient `GH_TOKEN` may belong to a
+different account than the fork owner, in which case reads of the public fork succeed but dispatch,
+release creation, and Actions settings all return 403. That is a wrong-identity signal, not a CI
+failure; `~/bench/dev/.envrc` supplies the fork owner's token, so re-run as `direnv exec . gh ...`.
+Pushes are unaffected (SSH). Also always pass `-R alexnguyennn/AeroSpace` — `gh` prefers the
+`upstream` remote here and silently targets nikitabobko.
 
 **Confirm** — Question tool: full release pipeline | branch build + watch |
 brew tap update only | local install only.
@@ -59,7 +60,7 @@ already includes `rr/**`, so a push is the trigger; no token needed to start a r
 
 ## Success Criteria
 
-- Release builds pass all matrix jobs (macos-15, macos-26, xcode-27), with `xcode-27` green
+- Release builds pass all matrix jobs, with the newest runner in the matrix green
 - GitHub release has `.zip` and `aerospace.rb` assets
 - Brew tap `Casks/aerospace.rb` updated and pushed to `alexnguyennn/tap`
 - Local install: apps replaced, `.bk` backup exists
@@ -74,8 +75,14 @@ already includes `rr/**`, so a push is the trigger; no token needed to start a r
 
 ## Constraints
 
-- **DO** build on the `xcode-27` runner. Never verify with a local build: the macOS 27 accessibility
-  API needs that Xcode, and a locally built binary installs cleanly then fails to observe windows.
+- **DO** build on the newest runner in the matrix, never locally: the current macOS accessibility
+  API needs a newer Xcode than any local install, and a locally built binary installs cleanly then
+  fails to observe windows.
+- **DO** regenerate `.github/workflows/actions.lock` in the same commit as any `uses:` change. A
+  `uses:` line missing from the lockfile makes GitHub refuse to parse the workflow, which silently
+  drops every event with no run, no check suite, and no error.
+- **DO** prove a run exists for the pushed sha (`actions/runs?head_sha=`); "Actions is enabled" and
+  "CI ran" are different claims.
 - **DO** confirm destructive ops (app replace, tag overwrite) with user
 - **DO** verify builds green before next phase
 - **DO** use `--force-with-lease` for branch pushes after rebase
@@ -100,7 +107,7 @@ After each release, note failure modes, CI matrix changes, or artifact structure
 [YYYY-MM-DD] operation — discovery — context
 ```
 
-[2026-12-24] branch build probe — fork `alexnguyennn/AeroSpace` ran zero workflows for ~4 weeks
-(including its own old `schedule`), and a push to `rr/**` with a valid `on.push` filter produced
-`check-runs: 0` — that is repo-level Actions being off, which no `.github` edit can fix. Upstream's
-Actions page looks healthy and is the wrong repo. See `references/ci-and-release.md`.
+[2026-12-24] branch build — a fork workflow with a `uses:` action missing from
+`.github/workflows/actions.lock` produces zero runs and zero diagnostics; the reason is only
+returned by a workflow-dispatch attempt. Earlier notes about the `rr/**` push filter were aimed at a
+different failure and left this one undocumented. See `references/ci-and-release.md`.

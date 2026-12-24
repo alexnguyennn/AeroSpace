@@ -40,8 +40,9 @@ is the fork. Ask user for target tag only if ambiguous.
 cap at 3 attempts per file then escalate to user
 
 **Verify** — `git diff main..rr/customise` shows expected patches, `git log --oneline main..rr/customise`
-shows all fork commits. Do **not** verify by building locally; the macOS 27 accessibility API needs the
-`xcode-27` runner (see `../aerospace-release-ops/references/ci-and-release.md`). CI is the build.
+shows all fork commits. Do **not** verify by building locally; upstream tracks the newest macOS
+accessibility API, which needs a newer Xcode than any local install. CI is the build
+(`../aerospace-release-ops/references/ci-and-release.md`).
 
 **Tag and push** — `git tag v<upstream-ver>-$(git rev-parse --short HEAD)-alex`,
 push branch + tags with `--force-with-lease`. The push is the trigger; `on.push` already covers
@@ -65,8 +66,12 @@ release URL + sha256, push tap, `brew fetch --cask aerospace`
 ## Constraints
 
 - **DO** use `--force-with-lease` for all force pushes
-- **DO** build on the `xcode-27` runner, never locally (macOS 27 AX API needs that Xcode)
-- **DO** pass `-R alexnguyennn/AeroSpace` to every `gh` call about the fork
+- **DO** build on the newest runner in the matrix, never locally
+- **DO** regenerate `.github/workflows/actions.lock` in the same commit as any `uses:` change — a
+  rebase is exactly when fork-only actions get reintroduced, and an unlisted `uses:` silently kills
+  every trigger for the workflow
+- **DO** pass `-R alexnguyennn/AeroSpace` to every `gh` call about the fork, and check
+  `gh auth status` — the ambient token may not be the fork owner's
 - **DO** stop and ask on non-trivial conflicts
 - **DO** keep fork-specific code in **additive new files** where possible (new test files, new source files) to avoid merge conflicts with upstream modifications to existing files
 - **DO NOT** skip conflict resolution or bypass hooks
@@ -75,7 +80,7 @@ release URL + sha256, push tap, `brew fetch --cask aerospace`
 
 - `rr/customise` rebased on target tag with all fork patches intact
 - Tagged release pushed, and a run exists for the pushed sha (not merely "Actions is enabled")
-- `build-release` green on `xcode-27`, release asset published
+- `build-release` green on the newest runner, release asset published
 - Brew cask updated (or user informed to do so)
 
 ## Self-Improvement
