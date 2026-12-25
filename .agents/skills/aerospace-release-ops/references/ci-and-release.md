@@ -92,12 +92,31 @@ lives only in check-run annotations (`job.id` *is* the `check_run_id`):
 [notice]  Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times
 ```
 
-That is queue capacity, not a build failure, and the fix is to **ask for fewer machines**.
-The full `build.yml` matrix requests six macOS arm64 runners; on a contended pool GitHub
-acquires none of them and cancels the run after ~20 minutes. Use `.github/workflows/probe.yml`
-(fork-only, two legs, no release) for a compile signal on `rr/**`, and keep the full matrix
-for tag builds. Never stack probes: give branch workflows a `concurrency` group, since
-`build.yml` defines none and duplicate runs only deepen the queue.
+The `capacity constraints` notice is **misleading - do not stop there.** Prove or disprove
+contention with a canary: one `ubuntu-latest` job with **no `uses:`** (so it needs no
+`actions.lock` entry) that just echoes. It schedules in seconds. `.github/workflows/probe.yml`
+carries it as `sanity (ubuntu)`.
+
+- ubuntu `success` while macOS legs are never acquired -> **not contention**. The repo's Actions is
+  healthy (file parses, event fires, runner assigned, steps run) and macOS placement is blocked for
+  the *account*. Check billing in a browser as the repo owner: payment method present, spending
+  limit not $0, Actions/macOS minutes not exhausted. GitHub queues such jobs indefinitely and then
+  cancels them instead of reporting a billing refusal.
+- ubuntu also stuck -> repo/org-level Actions problem, not a macOS one.
+
+Corroborate before theorising:
+
+- `GET /actions/runs?status=success` on the fork - when was the **last** successful macOS job? A hard
+  cutoff date means a policy or billing change, not a busy weekend.
+- The same workflow on the **upstream** repo, same labels, same hour. If upstream is green with the
+  identical matrix, the difference is the account, not the matrix.
+
+Asking for fewer machines helps only when the pool is genuinely contended; it does nothing when
+placement is blocked. Keep the canary regardless - it is the cheapest way to separate "our build is
+broken" from "we never got a machine".
+
+Never stack runs either way: give branch workflows a `concurrency` group, since `build.yml` defines
+none and duplicate runs only deepen the queue.
 
 Also: a run's *badge* can read `failure` while every leg reads `cancelled` and
 `Create GitHub Release` reads `skipped`. Always read legs, never the badge.

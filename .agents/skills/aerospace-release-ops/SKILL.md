@@ -111,3 +111,8 @@ After each release, note failure modes, CI matrix changes, or artifact structure
 `.github/workflows/actions.lock` produces zero runs and zero diagnostics; the reason is only
 returned by a workflow-dispatch attempt. Earlier notes about the `rr/**` push filter were aimed at a
 different failure and left this one undocumented. See `references/ci-and-release.md`.
+
+[2026-12-25] probe build — GitHub's `Due to capacity constraints` notice is not evidence of
+contention. An `ubuntu-latest` canary with no `uses:` ran green in seconds while every macOS leg
+went unacquired, and the fork's last successful macOS job was 6 weeks old while upstream ran the
+same labels the same night. Root cause was account-level macOS placement, not the matrix.
