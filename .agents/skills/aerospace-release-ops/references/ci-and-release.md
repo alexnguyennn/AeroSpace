@@ -51,6 +51,8 @@ parsed. See below.
 
 ## "I pushed and nothing happened"
 
+Two different silent failures, and they look identical from `actions/runs`.
+
 Zero runs for a pushed sha is not a YAML typo, not a branch-pattern miss, and not a
 concurrency cancellation. It means **GitHub refused to parse the workflow**, and GitHub
 reports that refusal nowhere except in response to a dispatch attempt.
@@ -78,7 +80,39 @@ curl -s -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd
 A `204` means the file parses and a run starts immediately; a `422` carries the real reason.
 A `403` means wrong identity, not broken CI — re-run under `direnv exec .`.
 
-### The failure that bit hardest: the actions lockfile
+### Case B: the run exists but every leg is `cancelled`
+
+If `steps_ran` is false for all legs, there is no log blob (`BlobNotFound` on the job
+logs endpoint), and completion times are staggered minutes apart, then **no runner was
+ever assigned** — the build never started, so nothing is proven about the code. The reason
+lives only in check-run annotations (`job.id` *is* the `check_run_id`):
+
+```
+[failure] The job was not acquired by Runner of type hosted even after multiple attempts
+[notice]  Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times
+```
+
+That is queue capacity, not a build failure, and the fix is to **ask for fewer machines**.
+The full `build.yml` matrix requests six macOS arm64 runners; on a contended pool GitHub
+acquires none of them and cancels the run after ~20 minutes. Use `.github/workflows/probe.yml`
+(fork-only, two legs, no release) for a compile signal on `rr/**`, and keep the full matrix
+for tag builds. Never stack probes: give branch workflows a `concurrency` group, since
+`build.yml` defines none and duplicate runs only deepen the queue.
+
+Also: a run's *badge* can read `failure` while every leg reads `cancelled` and
+`Create GitHub Release` reads `skipped`. Always read legs, never the badge.
+
+### Getting a trustworthy answer fast
+
+Do not paste nested `curl`/`python3` inside `direnv exec . bash -c "..."` — `$GH_TOKEN`
+expands in the *outer* shell, so the call silently uses the wrong account and a 403 sends
+you diagnosing a problem that does not exist. Either keep the expansion inside single
+quotes, or put the logic in a script file and run `direnv exec . python3 script.py` so the
+token comes from the loaded environment. Bound every request (`--max-time` / `timeout=`);
+plain HTTPS here answers in under a second, so a slow command is the command, not GitHub.
+Prefer `curl`/`urllib` over `gh`, which retries quietly instead of failing fast.
+
+### Case A: the workflow file itself is rejected — the actions lockfile
 
 If the repo contains `.github/workflows/actions.lock`, GitHub enforces it: **every `uses:`
 in every workflow must appear in the lockfile**, or the workflow fails to parse and GitHub
