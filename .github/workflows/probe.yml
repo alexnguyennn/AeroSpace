@@ -30,6 +30,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # No `uses:` here on purpose: it needs no actions.lock entry, and it isolates
+  # "can this fork get ANY runner?" from "can it get a macOS arm64 runner?".
+  sanity:
+    name: sanity (ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "runner reached: $(date -u +%FT%TZ)"
+          echo "ref=${{ github.ref }} sha=${{ github.sha }}"
+          uname -a
+
   compile:
     strategy:
       # We only need *a* machine, so let the legs race rather than killing each other.
