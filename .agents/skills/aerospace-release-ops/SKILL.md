@@ -112,7 +112,8 @@ After each release, note failure modes, CI matrix changes, or artifact structure
 returned by a workflow-dispatch attempt. Earlier notes about the `rr/**` push filter were aimed at a
 different failure and left this one undocumented. See `references/ci-and-release.md`.
 
-[2026-12-25] probe build — GitHub's `Due to capacity constraints` notice is not evidence of
-contention. An `ubuntu-latest` canary with no `uses:` ran green in seconds while every macOS leg
-went unacquired, and the fork's last successful macOS job was 6 weeks old while upstream ran the
-same labels the same night. Root cause was account-level macOS placement, not the matrix.
+[2026-12-25] probe build — GitHub's `Due to capacity constraints` notice is not a diagnosis. An
+`ubuntu-latest` canary with no `uses:` ran green in seconds while every macOS leg went unacquired.
+First read as an account-level block; the real cause was the open platform bug actions/runner-images
+#15291 (arm64 machines assigned but never online), amplified because the matrix asked for 6 macOS
+legs against a 5-concurrent macOS ceiling. Correct fix is re-running zero-step jobs, not billing.

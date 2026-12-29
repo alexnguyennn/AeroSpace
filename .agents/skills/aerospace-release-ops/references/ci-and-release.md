@@ -92,31 +92,40 @@ lives only in check-run annotations (`job.id` *is* the `check_run_id`):
 [notice]  Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times
 ```
 
-The `capacity constraints` notice is **misleading - do not stop there.** Prove or disprove
-contention with a canary: one `ubuntu-latest` job with **no `uses:`** (so it needs no
-`actions.lock` entry) that just echoes. It schedules in seconds. `.github/workflows/probe.yml`
-carries it as `sanity (ubuntu)`.
+This is a **known open platform bug**, actions/runner-images#15291 (filed 2026-11-10, still open):
+macOS arm64 machines are assigned but never come online, so the job is re-queued and cancelled at a
+hard ~15-minute acquisition cutoff. GitHub staff confirmed in-thread that `timeout-minutes` neither
+causes it nor extends it, that it is not image-related, and that **Intel macOS jobs in the same runs
+are unaffected**. Public forks and Free-plan accounts are hit disproportionately, which is why the
+same matrix can be green upstream and red on the fork on the same night.
 
-- ubuntu `success` while macOS legs are never acquired -> **not contention**. The repo's Actions is
-  healthy (file parses, event fires, runner assigned, steps run) and macOS placement is blocked for
-  the *account*. Check billing in a browser as the repo owner: payment method present, spending
-  limit not $0, Actions/macOS minutes not exhausted. GitHub queues such jobs indefinitely and then
-  cancels them instead of reporting a billing refusal.
-- ubuntu also stuck -> repo/org-level Actions problem, not a macOS one.
+Do not conclude "billing" from a streak of cancellations. A canary showing ubuntu `success` while
+macOS legs go unplaced proves the repo's Actions is healthy, but it does *not* prove an account-level
+block - intermittency plus fork amplification explains the same shape, and reporters who verified
+their allowance was unexhausted still could not place jobs. The same streak can also mean the matrix
+is over-subscribed: **macOS concurrency is capped at 5 jobs at once on Free, Pro and Team**
+(<https://docs.github.com/en/actions/reference/limits>), so a 6-leg macOS matrix structurally
+guarantees the 6th leg waits past the acquisition window while failed legs hold slots.
 
-Corroborate before theorising:
+Workarounds that have actually worked, in order of value:
 
-- `GET /actions/runs?status=success` on the fork - when was the **last** successful macOS job? A hard
-  cutoff date means a policy or billing change, not a busy weekend.
-- The same workflow on the **upstream** repo, same labels, same hour. If upstream is green with the
-  identical matrix, the difference is the account, not the matrix.
+1. **Re-run only jobs that never started.** No native job retry exists, so let an ubuntu
+   `workflow_run` job do it, guarded so real test failures stay fatal:
+   `if: conclusion != 'success' && run_attempt < 5` then
+   `gh api .../jobs --jq '[.jobs[] | select(.conclusion=="cancelled" and (.steps|length)==0)] | length'`
+   and `gh run rerun "$RUN_ID" --failed` when non-zero. Reports range from "attempt 4 placed" to
+   "took 7 attempts"; the guard caps the churn.
+2. **Ask for fewer macOS machines on branches.** Keep the wide matrix for tags; run a 1-2 leg probe
+   with a `concurrency` group on branch pushes. `build.yml` defines no `concurrency` (upstream needs
+   it free for the `queue.yml` merge train), so successive pushes stack six more legs each.
+3. **`*-intel` labels** (`macos-15-intel`, `macos-26-intel`) place more reliably. They cannot produce
+   the arm64 binary you ship, but they give a fast compile/test signal for a rebase while arm64 is
+   flaky - staff note the Intel pool is "hit less often", not immune.
 
-Asking for fewer machines helps only when the pool is genuinely contended; it does nothing when
-placement is blocked. Keep the canary regardless - it is the cheapest way to separate "our build is
-broken" from "we never got a machine".
-
-Never stack runs either way: give branch workflows a `concurrency` group, since `build.yml` defines
-none and duplicate runs only deepen the queue.
+What does *not* help: swapping `macos-15` for `macos-26` (a Dec-28 report alternated labels and both
+failed before attempt 14 passed), raising `timeout-minutes`, or trusting the `capacity constraints`
+notice as a diagnosis. Keep the ubuntu canary - it is still the cheapest way to separate "our build
+is broken" from "we never got a machine", and it costs one 5-second job.
 
 Also: a run's *badge* can read `failure` while every leg reads `cancelled` and
 `Create GitHub Release` reads `skipped`. Always read legs, never the badge.
