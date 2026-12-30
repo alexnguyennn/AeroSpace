@@ -184,6 +184,13 @@ jobs:
               exit 0
             fi
           done
+          # No zip. If no build leg ever got a machine, that is starvation and the retry workflow will
+          # take another attempt -- failing here would make the run look "mixed" and disable the retry.
+          if [ "${{ needs.build-release.result }}" = "cancelled" ]; then
+            echo "::warning::no build leg acquired a runner, so there is nothing to publish."
+            echo "SKIP=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           echo "::error::no release and no zip for $VERSION: the build leg never published, and"
           echo "::error::its artifacts were almost certainly deleted by a later rerun attempt."
           exit 1

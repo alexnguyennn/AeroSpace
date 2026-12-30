@@ -47,17 +47,25 @@ jobs:
         run: |
           set -euo pipefail
           jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --paginate \
-            --jq '[.jobs[] | {conclusion, steps}]')
-          broken=$(jq -e '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled")] | length' <<<"$jobs_json")
-          unstarted=$(jq -e '[.[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<<"$jobs_json")
-          echo "run $RUN_ID attempt $ATTEMPT: $broken non-green job(s), $unstarted of them never started"
+            --jq '[.jobs[] | {name, labels, conclusion, steps}]')
+          # Judge starvation only on the macOS legs. A ubuntu publisher that runs and then reports
+          # "nothing to publish" is a *consequence* of starvation, not an independent real failure, so
+          # counting it would make every starved run look mixed and permanently disable the retry.
+          scope=$(jq -e '[.[] | select((.labels // []) | map(tostring) | any(startswith("macos") or startswith("xcode")))]' <<<"$jobs_json")
+          broken=$(jq -e '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled")] | length' <<<"$scope")
+          unstarted=$(jq -e '[.[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<<"$scope")
+          echo "run $RUN_ID attempt $ATTEMPT: $broken non-green macOS leg(s), $unstarted of them never started"
+          echo "non-macOS jobs in this run: $(jq -e 'length' <<<"$jobs_json") total, $(jq -e 'length' <<<"$scope") macOS"
+          if [ "$broken" -eq 0 ]; then
+            echo "No macOS leg failed. Not retrying from here."; exit 0
+          fi
           if [ "$unstarted" -eq 0 ]; then
-            echo "Nothing was starved of a runner — this is a real failure. Leaving it red."
+            echo "Every macOS leg that ran, ran to a verdict -> real failure. Leaving it red."
             exit 0
           fi
           if [ "$unstarted" -ne "$broken" ]; then
-            echo "::warning::mix of real failures and runner-acquisition failures; not retrying"
+            echo "::warning::mix of real failures and runner starvation; not retrying"
             exit 0
           fi
-          echo "All failures are runner starvation -> re-running failed jobs"
+          echo "All macOS failures are runner starvation -> re-running failed jobs"
           gh api -X POST "repos/$GH_REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
