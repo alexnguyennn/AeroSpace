@@ -1,0 +1,60 @@
+name: rerun-unstarted
+
+# Fork-only. NOT an upstream file. Delete freely; nothing in the release path references it.
+#
+# Why: actions/runner-images#15291 — macOS arm64 runners get assigned but never come online, and
+# GitHub cancels the job at a hard ~15 minute acquisition cutoff with "The job was not acquired by
+# Runner of type hosted even after multiple attempts". GitHub's own stated mitigation is "re-running
+# the cancelled job usually gets a working machine", and there is no native job-level retry, so this
+# workflow *is* the retry. Reports range from "placed on attempt 4" to "took 7 attempts".
+#
+# Safety: it re-runs a run ONLY when every failing job is a zero-step cancellation, i.e. nothing ever
+# executed. A genuine compile or test failure therefore stays red and is never retried into a false
+# green.
+#
+# GOTCHA: `workflow_run` only fires for a workflow file that also exists on the repository's DEFAULT
+# branch. Committing it here is not enough — it must be on main too, or it silently never runs.
+#
+# No `uses:` -> no .github/workflows/actions.lock entry required.
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    # 5 bounds the queue churn; some reporters in #15291 needed more and let it run unbounded.
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 5
+    name: re-run jobs that never got a machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Re-run zero-step cancellations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" --paginate \
+            --jq '[.jobs[] | {conclusion, steps}]')
+          broken=$(jq -e '[.[] | select(.conclusion == "failure" or .conclusion == "cancelled")] | length' <<<"$jobs_json")
+          unstarted=$(jq -e '[.[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<<"$jobs_json")
+          echo "run $RUN_ID attempt $ATTEMPT: $broken non-green job(s), $unstarted of them never started"
+          if [ "$unstarted" -eq 0 ]; then
+            echo "Nothing was starved of a runner — this is a real failure. Leaving it red."
+            exit 0
+          fi
+          if [ "$unstarted" -ne "$broken" ]; then
+            echo "::warning::mix of real failures and runner-acquisition failures; not retrying"
+            exit 0
+          fi
+          echo "All failures are runner starvation -> re-running failed jobs"
+          gh api -X POST "repos/$GH_REPO/actions/runs/$RUN_ID/rerun-failed-jobs"

@@ -12,6 +12,7 @@ workflows:
     '.github/workflows/probe.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/label-incoming-prs.yml': []
+    '.github/workflows/rerun-unstarted.yml': []
     '.github/workflows/queue.yml':
         - 'actions/checkout@v7.0.1'
 dependencies:

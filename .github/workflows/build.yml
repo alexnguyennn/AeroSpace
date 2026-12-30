@@ -17,11 +17,23 @@ env:
   # Consistent compilation everywhere -> faster compilation
   SWIFTPM_WARNINGS_AS_ERRORS: 1
 
+# fork: macOS arm64 placement is failing platform-wide (actions/runner-images#15291), so runs must
+# not pile up behind each other. cancel-in-progress stays false deliberately: a killed attempt is an
+# attempt that can never place, and the fork's only success so far came from leaving attempt 5 alone.
+# Keyed on event_name so queue.yml's `workflow_call` keeps its own lane.
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
 
   build-debug:
     strategy:
       fail-fast: false
+      # fork: a leg that is assigned a machine which never comes online still holds one of the
+      # 5 concurrent macOS slots for the whole ~15 minute acquisition window, so a wide matrix
+      # mostly burns slots rather than buying chances. Serialise for clean acquisition attempts.
+      max-parallel: 1
       matrix:
         # https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories
         # https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md (Max installed Xcode is 26.3)
@@ -31,7 +43,9 @@ jobs:
         # Xcode versions:
         # - https://en.wikipedia.org/wiki/Xcode
         # - https://xcodereleases.com/?scope=release
-        os: [macos-15, macos-26, xcode-27]
+        # fork: one leg, on the toolchain we actually ship (Xcode 27 / macOS 27.3 AX API).
+        # macos-15 and macos-26 debug legs cost two more acquisitions for no fork-relevant signal.
+        os: [xcode-27]
     name: build-debug
     runs-on: ${{ matrix.os }}
     steps:
@@ -49,8 +63,11 @@ jobs:
   build-release:
     strategy:
       fail-fast: false
+      # fork: see build-debug. Two sequential shots at two different pools beats three concurrent
+      # ones that all time out; create-release prefers whichever one produced a zip.
+      max-parallel: 1
       matrix:
-        os: [macos-15, macos-26, xcode-27]
+        os: [xcode-27, macos-26]
     name: build-release
     runs-on: ${{ matrix.os }}
     steps:
@@ -102,7 +119,11 @@ jobs:
     name: Create GitHub Release
     needs: build-release
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    # fork: `always()` because `needs: build-release` spans a matrix, and one leg that never got a
+    # machine would otherwise skip the release even when xcode-27 produced a perfect zip. The
+    # artifact-preference loop below still fails the job when no zip exists, so this cannot publish
+    # nothing.
+    if: always() && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:

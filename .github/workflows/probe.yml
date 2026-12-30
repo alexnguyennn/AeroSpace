@@ -2,17 +2,14 @@ name: probe
 
 # Fork-only. NOT an upstream file.
 #
-# Why this exists: the full `build.yml` matrix asks for six macOS arm64 runners at
-# once. On a contended pool GitHub never acquires them and cancels the run after
-# ~20 minutes with "The job was not acquired by Runner of type hosted even after
-# multiple attempts" -- which looks like a broken build but is a queue failure.
+# Why this still exists after build.yml was serialised: actions/runner-images#15291 leaves arm64
+# macOS placement unreliable, and the `*-intel` pools are reported (and confirmed by GitHub staff)
+# to be hit far less often. This workflow therefore buys a compile signal on a branch push even on a
+# day when no arm64 machine can be had. It publishes nothing; the tag path in build.yml owns that.
+# Delete this file freely -- nothing upstream or in the release path references it.
 #
-# This workflow asks for two, so a branch push gets a real compile signal instead of
-# a cancelled run. It never publishes a release; the tag path in build.yml still owns
-# that. Delete this file freely -- nothing upstream or in the release path references it.
-#
-# Any `uses:` added here must also be added to .github/workflows/actions.lock in the
-# same commit, or GitHub silently drops every event for this workflow.
+# Any `uses:` added here must also be added to .github/workflows/actions.lock in the same commit, or
+# GitHub silently drops every event for this workflow.
 
 on:
   push:
@@ -44,11 +41,13 @@ jobs:
 
   compile:
     strategy:
-      # We only need *a* machine, so let the legs race rather than killing each other.
+      # One leg. Racing legs against each other is what burned the 5-concurrent-macOS slot budget.
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
-        os: [xcode-27, macos-26]
+        # Intel: x86_64 only, so this is a compile signal and never a shippable artifact. That is
+        # fine — build.yml's xcode-27 leg is the one that ships.
+        os: [macos-15-intel]
     name: compile
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -60,7 +59,5 @@ jobs:
       - run: brew install swiftly
       - run: swiftly init --skip-install --assume-yes --verbose && swiftly install
       - run: swiftly run swift --version
-      - name: 'build (debug: faster, and enough for a compile signal)'
+      - name: 'build (debug: compile signal only; tests live in build.yml)'
         run: ./build-debug.sh
-      - name: 'test'
-        run: ./test.sh
