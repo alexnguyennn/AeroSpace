@@ -206,8 +206,10 @@ The recipe that actually landed `v0.22.2-Beta-51250106-alex`, after three starve
 1. **Serialise the matrix** (`max-parallel: 1`). Concurrent legs mostly hold slots that a starved
    machine will never release.
 2. **Publish from the leg that built the zip**, not a downstream job. **Re-running a run deletes the
-   previous attempt's artifacts and logs** — confirmed on this fork: `build-release (xcode-27)` went
-   green with 16/16 steps, yet the repo had 0 artifacts and that job's log blob returned 404. Under
+   previous attempt's artifacts** — confirmed on this fork: `build-release (xcode-27)` went
+   green with 16/16 steps, yet the repo had 0 artifacts. (An earlier draft of this note also
+   blamed a 404 log blob; that 404 was a client bug — see "Reading job logs" below. The
+   artifacts conclusion stands because it came from the artifacts API, not the logs.)
    starvation the release leg and the publisher job routinely land in *different* attempts, so the
    publisher ends up with a green build and nothing to upload. Guard the publish with "does the
    release already carry this asset" so a later fallback leg cannot clobber the shipping toolchain's
