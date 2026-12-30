@@ -197,3 +197,36 @@ Then, in the tap (`~/bench/cfg/tap`):
    rewrites its `url` from the runner-local `file:///` path to the release download URL.
 2. Bump `version` and `sha256` in `Casks/aerospace.rb`, push, `brew fetch --cask aerospace`.
 3. `brew trust alexnguyennn/tap` if Homebrew stopped trusting the tap.
+
+
+## Publishing a fork release while #15291 is open
+
+The recipe that actually landed `v0.22.2-Beta-51250106-alex`, after three starved attempts:
+
+1. **Serialise the matrix** (`max-parallel: 1`). Concurrent legs mostly hold slots that a starved
+   machine will never release.
+2. **Publish from the leg that built the zip**, not a downstream job. **Re-running a run deletes the
+   previous attempt's artifacts and logs** — confirmed on this fork: `build-release (xcode-27)` went
+   green with 16/16 steps, yet the repo had 0 artifacts and that job's log blob returned 404. Under
+   starvation the release leg and the publisher job routinely land in *different* attempts, so the
+   publisher ends up with a green build and nothing to upload. Guard the publish with "does the
+   release already carry this asset" so a later fallback leg cannot clobber the shipping toolchain's
+   artifact.
+3. **Auto-retry pure starvation**, judged **only on macOS-labelled legs**. A ubuntu publisher that runs
+   and reports "nothing to publish" is a *consequence* of starvation; counting it makes every starved
+   run look like a mixed real failure and disables the retry permanently.
+4. **Never cancel an in-flight run.** The first success this fork saw was attempt 5 of a run somebody
+   left alone.
+
+Two structural gotchas found the hard way:
+
+- `workflow_run` only fires for a workflow file present on the **default branch**. A retry workflow
+  committed only to a feature branch silently never runs — no error, no run, nothing.
+- A tag's `build.yml` is **frozen at the tag**. Fixing CI on a branch does not change a tag already
+  building; only `main`'s retry workflow applies to it. Re-tag to pick up publisher changes.
+
+Expect the fallback toolchain to win. This release was built by `macos-26` because `xcode-27` never
+placed a machine; that is acceptable because upstream's macOS 27.3 AX adoption (`fe2dc612`) still
+compiles and passes `validate-release-binaries.sh` on the older SDK. Verify the artifact rather than
+the label: `shasum -a 256` against the cask, `lipo -info` for universal, and `strings | grep <sha>`
+because `check-contains-hash` embeds the build commit in the binary.

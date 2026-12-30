@@ -117,3 +117,8 @@ different failure and left this one undocumented. See `references/ci-and-release
 First read as an account-level block; the real cause was the open platform bug actions/runner-images
 #15291 (arm64 machines assigned but never online), amplified because the matrix asked for 6 macOS
 legs against a 5-concurrent macOS ceiling. Correct fix is re-running zero-step jobs, not billing.
+
+[2026-12-30] release v0.22.2-Beta-51250106-alex — re-running a run deletes the prior attempt's
+artifacts and logs, so a downstream publisher job cannot survive a starved matrix; publish from the
+building leg. `workflow_run` needs the file on the default branch, and a tag's own workflow file is
+frozen. Proven recipe in `references/ci-and-release.md`.
