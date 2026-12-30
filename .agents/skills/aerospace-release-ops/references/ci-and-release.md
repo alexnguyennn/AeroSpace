@@ -230,3 +230,43 @@ placed a machine; that is acceptable because upstream's macOS 27.3 AX adoption (
 compiles and passes `validate-release-binaries.sh` on the older SDK. Verify the artifact rather than
 the label: `shasum -a 256` against the cask, `lipo -info` for universal, and `strings | grep <sha>`
 because `check-contains-hash` embeds the build commit in the binary.
+
+## Reading job logs: use `gh`, not the REST logs endpoint
+
+`GET /actions/runs/{run_id}/jobs/{job_id}/logs` answers **404** to a plain `urllib` client that
+replays the `Authorization` header onto the redirected blob host — object storage rejects the stray
+auth and reports the blob as missing. Confirmed by testing a *green upstream* job, which also 404s:
+
+```
+upstream job build-debug (macos-26) log fetch: HTTP Error 404: Not Found
+```
+
+So a 404 there means **nothing about the job**. Use the CLI, which handles the redirect correctly:
+
+```bash
+gh run view --repo <owner>/<repo> --job <job_id> --log-failed
+```
+
+Believe this over the check-run annotation, which for a step failure is only
+`Process completed with exit code 1` — no detail at all.
+
+## A checksum mismatch in `install-dep.sh` is a flaky download, not a broken build
+
+`test.sh` pulls pinned tools through `script/install-dep.sh`, which verifies the archive with
+`shasum -a 256` and `diff`s against the pin. A failure there looks exactly like a real failure in the
+job metadata (steps ran, exit 1) but is usually a truncated transfer: observed as a **107-byte**
+response to a 48.9 MB asset, `swiftformat.artifactbundle.zip`, hashing `839488eb…` against the pinned
+`f1facdc9…`. Reproduce locally before believing it — `curl -sL` the same URL and hash it; if the pin
+matches from your machine and equals upstream's pin (diff `script/install-dep.sh` against
+`fe2dc612`), the runner simply got bad bytes and **retrying is the correct answer**.
+
+Classify failures by grepping the `gh --log-failed` output for transfer markers
+(`dist/zip.zip`, `curl: (`, `Transfer closed`, `Failed to connect`, `Could not resolve host`,
+`Connection reset`, `429`, `early EOF`) before concluding that a retry cannot help.
+
+## Placement odds, measured, so you can budget attempts
+
+Ten attempts on `xcode-27` in one sitting produced **one** placement (attempt 7). `macos-26` placed on
+attempt 3 of the same run. Budget 8-12 attempts per arm64 leg, serialise so each attempt is cheap, and
+prefer whatever pool answers: verify the artifact (sha256, `lipo -info`, embedded commit) instead of
+insisting on a label.
