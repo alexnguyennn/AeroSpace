@@ -70,6 +70,9 @@ jobs:
         os: [xcode-27, macos-26]
     name: build-release
     runs-on: ${{ matrix.os }}
+    # fork: needed by the publish step below, which creates the release the cask downloads from.
+    permissions:
+      contents: write
     steps:
       - run: env # Debug
       - uses: actions/checkout@v7.0.1
@@ -112,10 +115,41 @@ jobs:
             .release/build-cli.log
           retention-days: 90
 
+      # fork: publish from the leg that produced the zip, immediately.
+      #
+      # Why not a downstream job: re-running a run deletes the previous attempt's artifacts and logs.
+      # Observed on this fork -- a green build-release with 0 artifacts repo-wide and a 404 log blob.
+      # macOS runner starvation (actions/runner-images#15291) means the release leg frequently succeeds
+      # in a different attempt than the one that publishes, so a separate publisher job regularly ends
+      # up staring at a successful build with nothing left to publish.
+      #
+      # Legs are serialised and ordered xcode-27 -> macos-26, and the first leg that finds no release
+      # yet claims it, so the shipping toolchain always wins and a later fallback leg no-ops.
+      - name: 'fork: publish this build as the release the cask points at'
+        if: success() && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF#refs/tags/v}"
+          asset="AeroSpace-v$VERSION.zip"
+          echo "built on macOS $(sw_vers -productVersion) / $(xcodebuild -version | head -1)"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx "$asset"; then
+            echo "release v$VERSION already carries $asset -> nothing to do"
+            exit 0
+          fi
+          ls -l ".release/$asset" .release/aerospace.rb
+          shasum -a 256 ".release/$asset"
+          gh release create "v$VERSION" ".release/$asset" .release/aerospace.rb \
+            --repo "$GITHUB_REPOSITORY" --title "AeroSpace $VERSION" \
+            --notes "Fork build $VERSION from ${{ matrix.os }}."
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json url,assets
+
   create-release:
-    # fork: turn a pushed v*-alex tag into a release the brew cask can download from.
-    # xcode-27 first: upstream adopted the macOS 27.3 AX API in fe2dc612 and added the
-    # xcode-27 runner to the matrix in the same breath, so that is the build to ship.
+    # fork: fallback publisher and verifier. The build-release leg normally publishes; this job only
+    # has work when that step could not run. It must never turn a good release red, so "the release
+    # already carries the zip" is a success path here, not an error.
     name: Create GitHub Release
     needs: build-release
     runs-on: ubuntu-latest
@@ -132,8 +166,16 @@ jobs:
         with:
           path: artifacts
       - name: Pick the artifact to publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF#refs/tags/v}"
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json assets \
+               --jq '.assets[].name' 2>/dev/null | grep -qx "AeroSpace-v$VERSION.zip"; then
+            echo "The build leg already published -> nothing to do."
+            echo "SKIP=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
           for os in xcode-27 macos-26 macos-15; do
             dir="artifacts/AeroSpace-${VERSION}-${os}"
             if [ -d "$dir" ] && compgen -G "$dir/AeroSpace-v*.zip" > /dev/null; then
@@ -142,9 +184,12 @@ jobs:
               exit 0
             fi
           done
-          echo "::error::no AeroSpace zip found for $VERSION" && exit 1
+          echo "::error::no release and no zip for $VERSION: the build leg never published, and"
+          echo "::error::its artifacts were almost certainly deleted by a later rerun attempt."
+          exit 1
       - name: Create the release
         uses: softprops/action-gh-release@v2
+        if: env.SKIP != 'true'
         with:
           files: |
             ${{ env.PUBLISH_DIR }}/AeroSpace-v*.zip
