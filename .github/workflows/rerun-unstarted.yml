@@ -28,8 +28,11 @@ permissions:
 jobs:
   rerun:
     # 5 bounds the queue churn; some reporters in #15291 needed more and let it run unbounded.
+    # main is excluded: it is a pristine upstream mirror we never ship from, so retrying its
+    # starved legs only steals acquisitions from the rr/** and v* runs that do produce artifacts.
     if: >-
       github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.head_branch != 'main' &&
       github.event.workflow_run.run_attempt < 5
     name: re-run jobs that never got a machine
     runs-on: ubuntu-latest
