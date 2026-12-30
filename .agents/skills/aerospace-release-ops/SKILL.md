@@ -122,3 +122,9 @@ legs against a 5-concurrent macOS ceiling. Correct fix is re-running zero-step j
 artifacts and logs, so a downstream publisher job cannot survive a starved matrix; publish from the
 building leg. `workflow_run` needs the file on the default branch, and a tag's own workflow file is
 frozen. Proven recipe in `references/ci-and-release.md`.
+
+[2026-12-30] xcode-27 babysit — a REST logs 404 is a client artifact (auth leaks onto the blob
+redirect); `gh run view --job <id> --log-failed` is the only reliable way to read a failure, and the
+annotation is just "exit code 1". Two wrong turns came from trusting that 404. Also: an
+`install-dep.sh` checksum mismatch is a truncated download, not a broken build — re-hash the URL
+locally before concluding anything. 10 attempts on xcode-27 bought 1 placement.
