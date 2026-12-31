@@ -59,3 +59,11 @@ These are fork-only files that don't exist upstream. They never conflict during 
 - `FLOATING_WINDOW_FOCUS_BUG.md` — bug analysis and implementation plan
 - `.agents/` — agent skills and instructions
 - `AGENTS.md` — agent discovery
+
+## `script/install-dep.sh` — retry the pinned tool downloads
+
+`curl -L` became `curl --fail --retry 5 --retry-all-errors --retry-delay 5`. Upstream's bare `curl -L`
+accepts any 200 response, so a truncated transfer (an error page, a mid-stream reset) is written to
+`zip.zip` and the pinned `shasum` diff then fails the build — indistinguishable from a real pin
+mismatch. Low rebase risk: one line inside `lazy-download-zip-and-link-bin`. Keep it on every rebase;
+it is the difference between a flaky runner costing one retry and costing a whole release attempt.

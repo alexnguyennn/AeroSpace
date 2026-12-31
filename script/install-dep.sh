@@ -63,7 +63,10 @@ lazy-download-zip-and-link-bin() {
         zip_path="$root_dist_path/$zip_name"
 
         rm -rf "$root_path" && mkdir -p "$root_dist_path"
-        curl -L "$link" -o "$zip_path"
+        # --fail and --retry matter: a truncated body (an error page, a reset) otherwise
+        # writes a file whose sha256 mismatch below fails the whole build. Observed on a
+        # xcode-27 leg: 107 bytes downloaded for a 48.9 MB artifactbundle.
+        curl --fail --retry 5 --retry-all-errors --retry-delay 5 -L "$link" -o "$zip_path"
         diff --color <(echo "$sha") <(shasum -a 256 "$zip_path")
         (cd "$root_dist_path" && unzip "$zip_name")
         (cd "$root_path" && ln -s "./dist/$path_inside_zip" "$artifact_name")
