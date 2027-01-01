@@ -128,3 +128,10 @@ redirect); `gh run view --job <id> --log-failed` is the only reliable way to rea
 annotation is just "exit code 1". Two wrong turns came from trusting that 404. Also: an
 `install-dep.sh` checksum mismatch is a truncated download, not a broken build — re-hash the URL
 locally before concluding anything. 10 attempts on xcode-27 bought 1 placement.
+
+[2027-01-01] Two committed lessons retracted: `xcode-27` is NOT scarce (upstream queues 2-4 s for it
+while our repo never acquires — repo-local pathology, not actions/runner-images#15291), and neither
+"reruns are the cause" nor "dispatch is the fix" survives contact with the data. Chase placement with
+fresh dispatches + backoff (`~/bin/aerodispatch.py`), publish-gate survives `--ref <tag>`, cancel the
+fallback leg to reserve publishing for the toolchain you want, and never read `started_at` as
+acquisition — it is set while still `queued`.

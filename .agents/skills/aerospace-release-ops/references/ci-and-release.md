@@ -272,3 +272,55 @@ Ten attempts on `xcode-27` in one sitting produced **one** placement (attempt 7)
 attempt 3 of the same run. Budget 8-12 attempts per arm64 leg, serialise so each attempt is cheap, and
 prefer whatever pool answers: verify the artifact (sha256, `lipo -info`, embedded commit) instead of
 insisting on a label.
+
+## Correction: this is not platform-wide starvation, and `xcode-27` is not scarce
+
+Measured on the same clock, same label, both repos public:
+
+```
+UPSTREAM xcode-27 queue times:  2s, 3s, 3s, 4s, 3s, 240s   (all success)
+OURS     xcode-27 queue times:  never acquired (x20+), one acquisition in ~30 requests
+```
+
+So the `xcode-27` pool is healthy and the label is valid for a fork; what is broken is
+*runner allocation for this repo's macOS jobs*, which intermittently never hands out a machine.
+Do not spend hours on the platform-wide-starvation story (actions/runner-images#15291) that earlier
+drafts of this note repeated: it explains nothing about a fork that never places while the origin
+places in 3 seconds. Treat it as an account/repo-local queue pathology.
+
+What the data does *not* support either: "reruns are the problem" and "workflow_dispatch is the
+fix". Both were asserted and both were falsified within the hour — a dispatch run placed in 3s once
+and then dispatch-on-tag runs queued 20 minutes with no runner. Placement is intermittent; there is
+no trigger that guarantees it.
+
+The strategy that follows from intermittency is **many independent fresh shots with backoff**, not
+retrying one run: `~/bin/aerodispatch.py <tag> --max-tries 20`, which dispatches a fresh run on the
+tag ref, never reruns, and re-dispatches when an attempt starves out.
+
+## `workflow_dispatch` on a tag ref keeps the tag's publish gate
+
+```bash
+gh workflow run build.yml --repo <fork> --ref v0.22.2-Beta-<sha>-alex3
+```
+
+The publish gate is `startsWith(github.ref, 'refs/tags/v')`, and a dispatch carrying a tag ref
+satisfies it, so a dispatch run can publish a release exactly like a tag push. Useful because the
+dispatch path occasionally gets machines that the push path does not.
+
+## Cancel the fallback leg when you want a specific toolchain to publish
+
+The publish step no-ops if the release already carries the zip. So on an attempt whose purpose is
+"ship the Xcode 27 artifact", cancel the `macos-26` job (`POST /actions/jobs/{id}/cancel`) the moment
+it appears, or the fallback will publish first and lock the good leg out.
+
+## Never infer acquisition from `started_at`
+
+`started_at` is populated while a job is still `queued` — it equals `created_at`, so queue time
+computes to 0 s and looks like an instant placement. This exact mistake produced a confident, wrong
+"fresh runs acquire in 3 seconds" claim. Gate on status:
+
+```python
+acquired = job["status"] != "queued" and job.get("started_at") != job["created_at"]
+```
+
+Print the status alongside any timing so a `queued/None` can never be read as a win.
