@@ -11,6 +11,15 @@ on:
     branches: [ "main" ]
   workflow_call: # Allows other workflows to reuse this workflow as a job (see queue.yml)
   workflow_dispatch: # Allows running this workflow manually from the Actions tab or via 'gh workflow run'
+    inputs:
+      # fork: chase a placement with only the toolchain that is allowed to publish. A run whose
+      # matrix still carries the fallback gets published by the fallback the moment the wanted leg
+      # starves, which then locks the wanted toolchain out via the "release already has the asset"
+      # guard. Pass '["xcode-27"]' to make that impossible.
+      arms_json:
+        description: 'JSON array of runner labels for build-release'
+        required: false
+        default: '["xcode-27", "macos-26"]'
 
 env:
   AEROSPACE_VERBOSE_BUILD: 1
@@ -67,7 +76,8 @@ jobs:
       # ones that all time out; create-release prefers whichever one produced a zip.
       max-parallel: 1
       matrix:
-        os: [xcode-27, macos-26]
+        # fork: dispatch can pin the arm list (see inputs.arms_json); push events fall back to both.
+        os: ${{ fromJSON(inputs.arms_json || '["xcode-27", "macos-26"]') }}
     name: build-release
     runs-on: ${{ matrix.os }}
     # fork: needed by the publish step below, which creates the release the cask downloads from.
